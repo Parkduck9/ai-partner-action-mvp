@@ -101,7 +101,7 @@ async function main(){
 
       reset();partner.x=-4;partner.z=6.8;
       const behind={x:-4,z:11.5};
-      const firstStep=partnerRoute(behind);
+      const firstStep=routeAroundCover(behind);
       const routesAround=occluded(partner,behind,.4)&&firstStep&&Math.abs(firstStep.x+4)>1.7;
       for(let i=0;i<110;i++){time+=.025;steerPartner(behind,4.9,.025);}
       const arrived=distance(partner,behind)<.45;
@@ -270,11 +270,71 @@ async function main(){
       oneThreatIsFine:true,requested:true,usesCover:true,noRepairWhileRunning:true,movesWithoutHelp:true,
       rangedPeel:true,meleePeel:true,stickyTarget:true,repairPrompt:true,repaired:true,criticalTrigger:true
     });
+    const crossChecks=await evaluate(`(()=>{
+      reset();
+      const from={x:partner.x,z:partner.z};
+      keys.add('KeyW');keys.add('KeyA');
+      update(.025);draw();hud();
+      const coverGoal=partner.cross?.goal;
+      const autoStarted=partner.cross?.stage==='cover'&&$('support').dataset.kind==='cross'&&
+        $('supportDirection').textContent.includes('이동할 엄폐물');
+      if(!coverGoal){keys.delete('KeyW');keys.delete('KeyA');return {autoStarted};}
+      for(let i=0;i<17;i++)update(.025);
+      const staysToCover=distance(partner,from)<.01&&partner.cross?.stage==='cover';
+      const fireSuppressed=enemies.some(e=>e.hp===45&&e.staggerUntil>0);
+      for(let i=0;i<45&&partner.cross?.stage==='cover';i++)update(.025);
+      keys.delete('KeyW');keys.delete('KeyA');
+      draw();hud();
+      const angleGoal=partner.cross?.goal;
+      const autoChangedAngle=partner.cross?.stage==='move'&&distance(player,coverGoal)<1.14&&
+        distance(from,angleGoal)>2.2&&$('supportDirection').textContent.includes('파트너 이동 방향');
+      for(let i=0;i<126&&partner.cross;i++)update(.025);
+      const arrived=!!angleGoal&&!partner.cross&&distance(partner,angleGoal)<.54;
+      return {autoStarted,staysToCover,fireSuppressed,autoChangedAngle,arrived};
+    })()`);
+    assert.deepEqual(crossChecks,{autoStarted:true,staysToCover:true,fireSuppressed:true,autoChangedAngle:true,arrived:true});
+    const chargeChecks=await evaluate(`(()=>{
+      const prepare=()=>{
+        reset();time=3;player.x=0;player.z=8;partner.x=-7;partner.z=5;
+        const enemy=enemies.find(e=>e.melee);
+        enemy.x=0;enemy.z=11;
+        updateEnemy(enemy,0);
+        return enemy;
+      };
+      let chaser=prepare();
+      draw();hud();
+      const telegraphed=chaser.aimAt>time&&player.hp===100&&!$('danger').hidden&&
+        $('danger').textContent.includes('돌진 예고');
+      const facing=chaser.yaw;
+      player.x=2;
+      time=chaser.aimAt;updateEnemy(chaser,0);
+      const committed=chaser.chargeUntil>time&&chaser.yaw===facing;
+      for(let i=0;i<21;i++){time+=.025;updateEnemy(chaser,.025);}
+      const sidestepWorked=player.hp===100&&chaser.chargeUntil===0&&chaser.fireAt>time;
+      chaser=prepare();
+      time=chaser.aimAt;updateEnemy(chaser,0);
+      for(let i=0;i<21;i++){time+=.025;updateEnemy(chaser,.025);}
+      const contactDamagesOnce=player.hp===82&&stats.hits===1;
+      chaser=prepare();
+      chaser.x=-4;chaser.z=7.35;chaser.yaw=0;chaser.aimAt=0;chaser.chargeUntil=time+.4;
+      player.x=-4;player.z=10.8;
+      for(let i=0;i<21;i++){time+=.025;updateEnemy(chaser,.025);}
+      const coverStopsCharge=chaser.z<7.61&&player.hp===100&&chaser.chargeUntil===0;
+      chaser=prepare();
+      player.z=9;player.yaw=0;player.pitch=Math.atan2(1.08-player.y,2);
+      attack(true);
+      const meleeInterrupts=chaser.hp===12&&chaser.aimAt===0&&chaser.staggerUntil>time&&chaser.fireAt>time;
+      return {telegraphed,committed,sidestepWorked,contactDamagesOnce,coverStopsCharge,meleeInterrupts};
+    })()`);
+    assert.deepEqual(chargeChecks,{
+      telegraphed:true,committed:true,sidestepWorked:true,contactDamagesOnce:true,
+      coverStopsCharge:true,meleeInterrupts:true
+    });
     if(process.env.MVP_PREVIEW){
       const shot=await send('Page.captureScreenshot',{format:'png'});await fs.writeFile(process.env.MVP_PREVIEW,Buffer.from(shot.data,'base64'));
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss, repair, independent flanking, cover routing, regroup, scouting, weak-point opening, aimed hits and expiry, moving shield, route guidance, regroup wait, partner rescue request, aggro transfer, retreat and repair');
+    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss, repair, independent flanking, cover routing, regroup, scouting, weak-point opening, aimed hits and expiry, moving shield, route guidance, regroup wait, partner rescue request, aggro transfer, retreat and repair, cross-cover suppression and repositioning, melee charge telegraph, dodge, collision and interruption');
   }finally{ws?.close();chrome.kill();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
