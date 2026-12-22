@@ -173,11 +173,57 @@ async function main(){
       retargeted:true,shown:true,rifleBonus:true,feedback:true,bodyNormal:true,
       notRenewed:true,closes:true,expiredNormal:true,meleeBonus:true,armorConceals:true
     });
+    const marchChecks=await evaluate(`(()=>{
+      reset();time=1;partner.next=0;partner.fireAt=Infinity;
+      const threat=enemies[2];
+      threat.x=0;threat.z=19;
+      player.x=0;player.z=3;player.yaw=0;
+      partner.x=.7;partner.z=4.4;
+      updateSupport(threat,false);
+      const goal=partner.shieldMarch.goal;
+      const selectedCover=!!goal&&goal.z>player.z&&occluded(goal,threat);
+      time=partner.pending.at;
+      updatePartner(0,[threat]);
+      draw();hud();
+      const indicated=$('supportDirection').textContent.includes('다음 엄폐물')&&$('support').dataset.stage==='active';
+      const original={x:partner.x,z:partner.z};
+      const firstHP=player.hp;
+      let movingProtected=false;
+      for(let i=0;i<40;i++){
+        time+=.025;
+        updatePartner(.025,[threat]);
+        if(!movingProtected&&distance(partner,original)>.35&&distance(player,partner)<SHIELD_RADIUS){
+          const flanker={x:.25,z:player.z+5,hp:50,target:player,aimAt:time-.001};
+          updateEnemy(flanker,0);
+          movingProtected=player.hp===firstHP&&partner.shield>time;
+        }
+      }
+      const waited=partner.shieldMarch.stage==='waiting'&&distance(partner,original)>.35;
+      const waitAt={x:partner.x,z:partner.z};
+      for(let i=0;i<8;i++){time+=.025;updatePartner(.025,[threat]);}
+      const stayed=distance(partner,waitAt)<.001;
+      draw();hud();
+      const waitingHint=$('supportDirection').textContent.includes('대기 중');
+      for(let i=0;i<95;i++){
+        time+=.025;updatePartner(.025,[threat]);
+        if(distance(player,partner)>1.4)toward(player,partner,4.1,.025);
+      }
+      draw();hud();
+      const arrived=distance(partner,goal)<.45&&partner.shieldMarch.stage==='arrived'&&partner.shield>time;
+      const arrivalHint=$('supportDirection').textContent.includes('엄폐물 도착');
+      time=partner.shield;draw();hud();
+      const expired=$('support').hidden;
+      return {selectedCover,indicated,movingProtected,waited,stayed,waitingHint,arrived,arrivalHint,expired};
+    })()`);
+    assert.deepEqual(marchChecks,{
+      selectedCover:true,indicated:true,movingProtected:true,waited:true,stayed:true,
+      waitingHint:true,arrived:true,arrivalHint:true,expired:true
+    });
     if(process.env.MVP_PREVIEW){
       const shot=await send('Page.captureScreenshot',{format:'png'});await fs.writeFile(process.env.MVP_PREVIEW,Buffer.from(shot.data,'base64'));
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss, repair, independent flanking, cover routing, regroup, scouting, weak-point opening, aimed hits and expiry');
+    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss, repair, independent flanking, cover routing, regroup, scouting, weak-point opening, aimed hits and expiry, moving shield, route guidance and regroup wait');
   }finally{ws?.close();chrome.kill();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

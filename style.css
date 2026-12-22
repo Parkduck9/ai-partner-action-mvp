@@ -13,3 +13,6 @@
 
 .weak-marker{position:absolute;transform:translate(-50%,7px);padding:2px 5px;white-space:nowrap;font-size:11px;font-weight:700;color:#fff0a4;background:#19170cdd;border-bottom:1px solid #ffdf69}
 #reticle.weak-hit{color:#ffeb83;text-shadow:0 0 12px #efd155}
+
+#supportDirection{display:block;margin:4px 0 1px;color:#8ff3ff;font-size:13px;font-weight:700}
+.support-marker.shield-route{color:#a6eeff;border-color:#43babe;background:#13292ee6}
