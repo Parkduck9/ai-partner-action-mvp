@@ -63,21 +63,32 @@ async function main(){
       player.z=30;update(.01);
       const secondRoom=room;
       partner.next=0;updatePartner(.02,enemies);
-      const taunted=partner.bait>time;
+      draw();hud();
+      const baitPreview=partner.pending?.kind==='taunt'&&partner.bait<=time&&$('support').dataset.stage==='ready'&&$('supportTitle').textContent.includes('교란 준비');
+      const baitEnergy=partner.energy;
+      time=partner.pending.at;updatePartner(0,enemies);
+      const taunted=partner.bait>time&&partner.energy===baitEnergy-24;
       enemies[0].x=0;enemies[0].z=player.z+5;partner.x=1;partner.z=player.z+1;
       updateEnemy(enemies[0],.01);
-      const targeted=enemies[0].target===partner;
+      draw();hud();
+      const targeted=enemies[0].target===partner&&$('support').dataset.stage==='active'&&
+        [...$('markers').children].some(marker=>marker.textContent==='교란됨');
       reset();stats.hits=8;adapt();const defense=memory.kind;
       partner.x=0;partner.z=player.z+1;enemies[0].x=0;enemies[0].z=player.z+4;
       partner.next=0;updatePartner(.02,enemies);
+      draw();hud();
+      const shieldPreview=partner.pending?.kind==='shield'&&partner.shield<=time&&$('support').dataset.stage==='ready'&&$('supportTitle').textContent.includes('방패 준비');
+      time=partner.pending.at;updatePartner(0,enemies);
+      draw();hud();
+      const shieldActive=$('support').dataset.stage==='active'&&$('supportInfo').textContent==='보호 범위 안';
       enemies[0].target=player;enemies[0].aimAt=time+.01;time+=.02;updateEnemy(enemies[0],.01);
       const blocked=player.hp===100&&partner.shield>time;
-      partner.hp=0;hud();const offline=$('visor').classList.contains('offline')&&$('radar').hidden;
+      partner.hp=0;hud();const offline=$('visor').classList.contains('offline')&&$('radar').hidden&&$('support').hidden;
       keys.add('KeyE');service(1.11);keys.delete('KeyE');hud();
       const restored=partner.hp>0&&!$('visor').classList.contains('offline');
-      return {first,secondRoom,taunted,targeted,defense,blocked,offline,restored};
+      return {first,secondRoom,baitPreview,taunted,targeted,defense,shieldPreview,shieldActive,blocked,offline,restored};
     })()`);
-    assert.deepEqual(transitions,{first:'교란 우선',secondRoom:2,taunted:true,targeted:true,defense:'방패 우선',blocked:true,offline:true,restored:true});
+    assert.deepEqual(transitions,{first:'교란 우선',secondRoom:2,baitPreview:true,taunted:true,targeted:true,defense:'방패 우선',shieldPreview:true,shieldActive:true,blocked:true,offline:true,restored:true});
     if(process.env.MVP_PREVIEW){
       const shot=await send('Page.captureScreenshot',{format:'png'});await fs.writeFile(process.env.MVP_PREVIEW,Buffer.from(shot.data,'base64'));
     }
