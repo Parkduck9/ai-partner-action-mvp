@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const canvas=$('scene'), radar=$('radar').getContext('2d');
 const keys=new Set();
-const SHIELD_RADIUS=3.2, TAUNT_RADIUS=18;
+const SHIELD_RADIUS=3.2, TAUNT_RADIUS=18, WEAK_DURATION=2;
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const cover=[
@@ -12,15 +12,15 @@ const cover=[
 ];
 let render, player, partner, enemies, room, phase, memory, paused=true, started=false;
 let time=0,lastFrame=0,noticeUntil=0,pointer=false,clockAudio,loadingPointer=false;
-let shotAt=-1,toast='', mouseDown=false, stats, screen='intro';
+let shotAt=-1,weakHitUntil=0,toast='', mouseDown=false, stats, screen='intro';
 const observed=()=>({near:0,ranged:0,hits:0,range:0,samples:0,cover:0,retreat:0,low:0,repairs:0,saves:0});
 const buildWave=offset=>[-3.4,3.4,0].map((x,i)=>({
-  x,z:offset+[16,17,21][i],hp:50,fireAt:time+1+i*.45,aimAt:0,target:null,marked:0,flash:0,yaw:0
+  x,z:offset+[16,17,21][i],hp:50,fireAt:time+1+i*.45,aimAt:0,target:null,marked:0,flash:0,yaw:0,weakUntil:0,weakTaunt:0,weakSide:1
 }));
 function reset(){
-  time=0;room=1;phase='fight';memory=null;stats=observed();shotAt=-1;mouseDown=false;
+  time=0;room=1;phase='fight';memory=null;stats=observed();shotAt=-1;weakHitUntil=0;mouseDown=false;
   player={x:0,z:3,y:1.65,yaw:0,pitch:0,hp:100,fireAt:0,swingAt:0};
-  partner={x:2,z:5,hp:100,energy:100,trust:35,shield:0,bait:0,next:1.1,fireAt:2,repair:0,kits:3,yaw:0,pending:null,activated:0,behavior:'탐색',lastAlert:0};
+  partner={x:2,z:5,hp:100,energy:100,trust:35,shield:0,bait:0,tauntId:0,next:1.1,fireAt:2,repair:0,kits:3,yaw:0,pending:null,activated:0,behavior:'정찰',lastAlert:0,positionPlan:null,route:null};
   enemies=buildWave(0);announce('파트너가 첫 전투의 행동을 관찰 중이야.',3);
 }
 function announce(text,seconds=2){
@@ -29,7 +29,7 @@ function announce(text,seconds=2){
 function sfx(kind){
   if(!clockAudio||clockAudio.state!=='running')return;
   const at=clockAudio.currentTime, o=clockAudio.createOscillator(), g=clockAudio.createGain();
-  const [from,to,vol]=({shot:[195,58,.045],melee:[330,91,.06],shield:[890,460,.045],shieldCue:[380,730,.042],tauntCue:[520,215,.055],taunt:[270,690,.06],hurt:[105,51,.065],repair:[560,840,.035],enemy:[240,150,.020]})[kind];
+  const [from,to,vol]=({shot:[195,58,.045],melee:[330,91,.06],shield:[890,460,.045],shieldCue:[380,730,.042],tauntCue:[520,215,.055],taunt:[270,690,.06],weak:[1080,540,.055],hurt:[105,51,.065],repair:[560,840,.035],enemy:[240,150,.020]})[kind];
   o.type=kind==='shot'?'triangle':'sine';o.frequency.setValueAtTime(from,at);o.frequency.exponentialRampToValueAtTime(to,at+.11);
   g.gain.setValueAtTime(vol,at);g.gain.exponentialRampToValueAtTime(.001,at+.13);
   o.connect(g).connect(clockAudio.destination);o.start(at);o.stop(at+.14);o.onended=()=>{o.disconnect();g.disconnect();};
@@ -51,11 +51,11 @@ function toward(unit,target,speed,dt){
   unit.yaw=Math.atan2(dx,dz);
   move(unit,dx/d*Math.min(d,speed*dt),dz/d*Math.min(d,speed*dt));
 }
-function occluded(a,b){
+function occluded(a,b,padding=0){
   for(const c of cover){
     let lo=0,hi=1;
     for(const [axis,size] of [['x','w'],['z','d']]){
-      const delta=b[axis]-a[axis],min=c[axis]-c[size]/2,max=c[axis]+c[size]/2;
+      const delta=b[axis]-a[axis],min=c[axis]-c[size]/2-padding,max=c[axis]+c[size]/2+padding;
       if(Math.abs(delta)<.00001){if(a[axis]<min||a[axis]>max){lo=2;break;}continue;}
       const enter=(min-a[axis])/delta,exit=(max-a[axis])/delta;
       lo=Math.max(lo,Math.min(enter,exit));hi=Math.min(hi,Math.max(enter,exit));
@@ -69,6 +69,24 @@ function damageEnemy(e,amount,byPlayer){
   e.hp=Math.max(0,e.hp-amount);e.flash=time+.13;
   if(alive&&!e.hp&&byPlayer&&e.target===partner){stats.saves++;partner.trust=clamp(partner.trust+6,0,100);}
 }
+function weakPoint(enemy){
+  if(!enemy.hp||enemy.weakUntil<=time)return null;
+  const nx=Math.cos(enemy.yaw)*enemy.weakSide,nz=-Math.sin(enemy.yaw)*enemy.weakSide;
+  return {x:enemy.x+nx*.53,y:.88,z:enemy.z+nz*.53,nx,nz};
+}
+function visibleWeakPoint(enemy){
+  const point=weakPoint(enemy);
+  if(!point||occluded(player,point))return null;
+  const facing=(player.x-point.x)*point.nx+(player.z-point.z)*point.nz;
+  return facing>.08?point:null;
+}
+function aimDistance(point,dir,reach,radius){
+  const x=point.x-player.x,y=point.y-player.y,z=point.z-player.z;
+  const depth=x*dir.x+y*dir.y+z*dir.z;
+  const length=Math.hypot(x,y,z);
+  if(depth<=0||length>reach)return Infinity;
+  return length**2-depth**2<=radius**2?depth:Infinity;
+}
 function attack(melee){
   if(paused||phase!=='fight'||player.hp<=0)return;
   const cooldown=melee?'swingAt':'fireAt';
@@ -77,16 +95,26 @@ function attack(melee){
   stats[melee?'near':'ranged']++;
   shotAt=time;sfx(melee?'melee':'shot');
   const dir={x:Math.sin(player.yaw)*Math.cos(player.pitch),z:Math.cos(player.yaw)*Math.cos(player.pitch),y:Math.sin(player.pitch)};
-  let target=null,nearest=Infinity;
+  let target=null,nearest=Infinity,weakHit=false;
   for(const enemy of enemies){
-    if(!enemy.hp||occluded(player,enemy))continue;
-    const x=enemy.x-player.x,y=1.08-player.y,z=enemy.z-player.z;
-    const depth=x*dir.x+y*dir.y+z*dir.z, separation=Math.hypot(x,y,z);
-    const miss=Math.sqrt(Math.max(0,separation**2-depth**2));
-    if(depth<=0||separation>(melee?2.5:47)||miss>(melee?1.30:.67)||depth>=nearest)continue;
-    nearest=depth;target=enemy;
+    if(!enemy.hp)continue;
+    const reach=melee?2.5:47;
+    const center={x:enemy.x,y:1.08,z:enemy.z};
+    const body=occluded(player,enemy)?Infinity:aimDistance(center,dir,reach,melee?1.30:.67);
+    const weak=visibleWeakPoint(enemy);
+    const port=weak?aimDistance(weak,dir,reach,melee?.36:.24):Infinity;
+    const depth=Math.min(body,port);
+    if(depth>=nearest)continue;
+    nearest=depth;target=enemy;weakHit=Number.isFinite(port);
   }
-  if(target)damageEnemy(target,melee?38:15,true);
+  if(!target)return;
+  const damage=weakHit?(melee?55:26):(melee?38:15);
+  damageEnemy(target,damage,true);
+  if(weakHit){
+    weakHitUntil=time+.65;
+    sfx('weak');
+    announce('약점 적중 · '+damage+' 피해',.8);
+  }
 }
 function chooseAdaptation(data){
   const close=data.near*2+data.samples*(data.range/Math.max(.001,data.samples)<5 ? .12 : 0);
@@ -131,7 +159,7 @@ function updateSupport(near,critical){
       partner.behavior='방패 전개';
       sfx('shield');
     }else{
-      partner.bait=time+3.2;
+      partner.bait=time+3.2;partner.tauntId++;
       partner.energy-=24;
       partner.behavior='교란 중';
       sfx('taunt');
@@ -148,24 +176,120 @@ function updateSupport(near,critical){
   sfx(kind==='shield'?'shieldCue':'tauntCue');
 }
 function taunted(e){return partner.hp>0&&partner.bait>time&&distance(e,partner)<TAUNT_RADIUS;}
+function navigable(point){
+  const limit=room===1&&phase==='fight'?22.85:54.35;
+  return {x:clamp(point.x,-7.42,7.42),z:clamp(point.z,1.1,limit)};
+}
+function openPositions(points){
+  return points.map(navigable).filter(point=>!solid(point.x,point.z,.49));
+}
+function partnerRoute(goal){
+  // Connect visible corners of the crates so the partner can go around them.
+  if(!occluded(partner,goal,.40))return goal;
+  const corners=cover.flatMap(c=>[-1,1].flatMap(x=>[-1,1].map(z=>({
+    x:c.x+x*(c.w/2+.61),z:c.z+z*(c.d/2+.61)
+  }))));
+  const nodes=[partner,goal,...openPositions(corners)];
+  const costs=nodes.map((_,i)=>i===0?0:Infinity);
+  const first=nodes.map(()=>null);
+  const visited=new Set();
+  while(visited.size<nodes.length){
+    let current=-1;
+    for(let i=0;i<nodes.length;i++){
+      if(!visited.has(i)&&(current<0||costs[i]<costs[current]))current=i;
+    }
+    if(current<0||!Number.isFinite(costs[current]))break;
+    if(current===1)return first[current];
+    visited.add(current);
+    for(let i=1;i<nodes.length;i++){
+      if(visited.has(i)||occluded(nodes[current],nodes[i],.40))continue;
+      const cost=costs[current]+distance(nodes[current],nodes[i]);
+      if(cost<costs[i]){costs[i]=cost;first[i]=first[current]||nodes[i];}
+    }
+  }
+  return null;
+}
+function steerPartner(goal,speed,dt){
+  const [destination]=openPositions([goal]);
+  if(!destination){partner.route=null;return;}
+  if(distance(partner,destination)<.38)return;
+  if(!partner.route||time>=partner.route.until||distance(destination,partner.route.goal)>1||
+      (partner.route.step&&distance(partner,partner.route.step)<.35)){
+    partner.route={goal:destination,step:partnerRoute(destination),until:time+.32};
+  }
+  if(partner.route.step)toward(partner,partner.route.step,speed,dt);
+}
+function safePosition(threat){
+  const candidates=openPositions(cover.flatMap(c=>[
+    {x:c.x-c.w/2-.72,z:c.z},{x:c.x+c.w/2+.72,z:c.z},
+    {x:c.x,z:c.z-c.d/2-.72},{x:c.x,z:c.z+c.d/2+.72}
+  ])).filter(p=>distance(p,player)<9&&occluded(p,threat));
+  candidates.sort((a,b)=>distance(a,partner)-distance(b,partner));
+  return candidates[0]||navigable({x:player.x,z:player.z-2});
+}
+function pickPosition(threat){
+  const old=partner.positionPlan;
+  const gap=distance(player,partner);
+  const shield=partner.shield>time||partner.pending?.kind==='shield';
+  const bait=partner.bait>time||partner.pending?.kind==='taunt';
+  if(shield&&threat){
+    const d=Math.max(1,distance(player,threat));
+    const x=(threat.x-player.x)/d,z=(threat.z-player.z)/d;
+    const options=openPositions([
+      {x:player.x+x*.7+z*1.4,z:player.z+z*.7-x*1.4},
+      {x:player.x+x*.7-z*1.4,z:player.z+z*.7+x*1.4},player
+    ]);
+    return {kind:'shield',goal:options[0]||player,speed:7.4};
+  }
+  if(gap>11||(old?.kind==='regroup'&&gap>4.8)){
+    return {kind:'regroup',goal:player,speed:8.2};
+  }
+  // Remember the chosen position for a short beat. Camera movement does not
+  // reset it, so the partner can hold an angle while the player looks around.
+  const kind=threat?
+    (bait?'bait':(partner.hp<=38||partner.energy<17)?'cover':'flank'):
+    (phase==='transit'?'scout':'hold');
+  if(old?.kind===kind&&time<old.until&&distance(player,old.goal)<9&&
+      (!old.target||old.target.hp))return old;
+  let goal=partner;
+  if(kind==='cover'){
+    goal=safePosition(threat);
+  }else if(kind==='scout'){
+    const ahead=Math.min(31,player.z+4.5);
+    goal=openPositions([{x:partner.x<0?-2.2:2.2,z:ahead},{x:0,z:ahead}])[0]||player;
+  }else if(kind==='flank'||kind==='bait'){
+    const d=Math.max(1,distance(player,threat)),dx=(threat.x-player.x)/d,dz=(threat.z-player.z)/d;
+    const forward=kind==='bait'?4.3:clamp(d*.38,1.9,4.2);
+    const options=openPositions([-1,1].flatMap(side=>[3.1,4.8].map(offset=>({
+      x:player.x+dx*forward+side*dz*offset,z:player.z+dz*forward-side*dx*offset
+    }))));
+    const score=p=>{
+      const line=occluded(p,threat)?-3.2:2;
+      const width=Math.abs((p.x-player.x)*dz-(p.z-player.z)*dx);
+      const safety=clamp((distance(p,threat)-3)/2,-2,2);
+      return line+width*.4+safety-distance(p,partner)*.26;
+    };
+    options.sort((a,b)=>score(b)-score(a));
+    goal=options[0]||player;
+  }
+  return {kind,goal:{x:goal.x,z:goal.z},target:threat,until:time+1.65,speed:kind==='bait'?6:4.9};
+}
 function updatePartner(dt,alive){
   if(!partner.hp){partner.pending=null;partner.behavior='무력화';return;}
   partner.energy=clamp(partner.energy+dt*(alive.length?8:18),0,100);
   const near=alive.slice().sort((a,b)=>distance(player,a)-distance(player,b))[0];
   const critical=player.hp<32;
-  const intent=partner.pending?(partner.pending.kind==='shield'?'방패 준비':'교란 준비'):partner.shield>time?'방패 전개':partner.bait>time?'교란 중':near?'추종 · 엄호':'추종';
-  partner.behavior=intent;
-  let destination={x:player.x+Math.cos(player.yaw)*1.75,z:player.z-Math.cos(player.yaw)*.50};
-  if(near&&partner.bait>time){
-    const gap=distance(partner,near);
-    if(gap>3.0)destination=near;else destination=partner;
-  }else if(near&&(partner.shield>time||partner.pending?.kind==='shield')){
-    const d=Math.max(1,distance(player,near));
-    destination={x:player.x+(near.x-player.x)/d,z:player.z+(near.z-player.z)/d};
-  }else if(near&&distance(player,partner)<1.06)destination={x:partner.x+1.1,z:partner.z};
-  if(distance(partner,destination)>.38)toward(partner,destination,5.4,dt);
-  if(!near||phase!=='fight'){partner.pending=null;return;}
-  updateSupport(near,critical);
+  if(near&&phase==='fight')updateSupport(near,critical);
+  else partner.pending=null;
+  const plan=pickPosition(near);
+  partner.positionPlan=plan;
+  const isServicing=keys.has('KeyE')&&partner.kits>0&&partner.hp<100&&distance(player,partner)<2.9;
+  const labels={shield:'방패 전개',bait:'교란 중',cover:'엄폐로 후퇴',flank:'측면 확보',scout:'앞쪽 정찰',regroup:'플레이어에게 복귀',hold:'위치 사수'};
+  partner.behavior=isServicing?'수리 대기':partner.pending?
+    (partner.pending.kind==='shield'?'방패 준비':'교란 준비'):labels[plan.kind];
+  if(!isServicing)steerPartner(plan.goal,plan.speed,dt);
+  if(!near||phase!=='fight')return;
+  if(distance(partner,plan.goal)<.65)partner.yaw=Math.atan2(near.x-partner.x,near.z-partner.z);
   if(!partner.pending&&time>=partner.fireAt&&partner.energy>=8&&distance(partner,near)<19&&!occluded(partner,near)){
     damageEnemy(near,6+(memory?.fire||0)*2,false);near.marked=Math.max(near.marked,time+.8);
     partner.energy-=6;partner.fireAt=time+(memory?.fire ? .95 : 1.6);
@@ -176,6 +300,16 @@ function updateEnemy(e,dt){
   const humanDistance=distance(e,player),robotDistance=distance(e,partner);
   const bait=taunted(e);
   const focus=partner.hp>0&&(bait||robotDistance+2.0<humanDistance)?partner:player;
+  if(bait&&e.weakTaunt!==partner.tauntId){
+    e.target=partner;
+    e.yaw=Math.atan2(partner.x-e.x,partner.z-e.z);
+    const side=(player.x-e.x)*Math.cos(e.yaw)-(player.z-e.z)*Math.sin(e.yaw);
+    e.weakSide=side>=0?1:-1;
+    e.weakUntil=time+WEAK_DURATION;
+    e.weakTaunt=partner.tauntId;
+    e.aimAt=0;
+    e.fireAt=Math.max(e.fireAt,time+.3);
+  }
   if(!e.aimAt){
     e.target=focus;
     if(distance(e,focus)>5.4||occluded(e,focus))toward(e,focus,2.65,dt);
@@ -216,7 +350,7 @@ function update(dt){
   if(!player.hp){finish(false);return;}
   if(phase==='fight'&&enemies.every(e=>!e.hp)){
     if(room===2){finish(true);return;}
-    adapt();partner.pending=null;partner.shield=0;partner.bait=0;phase='transit';player.hp=Math.min(100,player.hp+25);partner.kits++;
+    adapt();partner.pending=null;partner.shield=0;partner.bait=0;partner.positionPlan=null;partner.route=null;phase='transit';player.hp=Math.min(100,player.hp+25);partner.kits++;
     announce('첫 구역 정리 · 학습 결과: '+memory.kind+' · 통로를 지나 두 번째 구역으로',6);
   }
   if(phase==='transit'&&player.z>29.5){room=2;phase='fight';enemies=buildWave(28);announce('두 번째 구역 · '+memory.kind+'으로 지원할게.',4);}
@@ -264,6 +398,13 @@ function robot(r,a,friendly){
     part(.38,height,.69,.17,.14,.53,ink.warm);
   }
   if(friendly&&a.hp)drawSupport(r,a,yaw);
+  if(!friendly){
+    const weak=weakPoint(a);
+    if(weak){
+      r.box(weak.x,weak.y,weak.z,.105,.32,.28,[1,.90,.40],yaw);
+      r.box(weak.x+weak.nx*.048,weak.y,weak.z+weak.nz*.048,.045,.16,.14,[1,1,.83],yaw);
+    }
+  }
 }
 function drawSupport(r,a,yaw){
   const activeShield=a.shield>time, activeBait=a.bait>time;
@@ -338,7 +479,7 @@ function supportHud(markers){
   if($('supportTitle').textContent!==headline)$('supportTitle').textContent=headline;
   $('supportInfo').textContent=pending?
     (kind==='shield'?'파트너에게 접근 '+direction:'적의 시선이 돌아가면 공격') :
-    shield?(member?'보호 범위 안':'보호 범위 밖 · 파트너 '+direction):'파트너를 노리는 적을 공격';
+    shield?(member?'보호 범위 안':'보호 범위 밖 · 파트너 '+direction):'노란 측면 약점을 공격';
   const timer=$('supportTimer');
   const remaining=pending?pending.at-time:(shield?partner.shield:partner.bait)-time;
   const duration=pending?pending.at-pending.start:shield?2.7:3.2;
@@ -363,6 +504,18 @@ function hud(){
   $('interaction').textContent=distance(player,partner)<2.9&&partner.hp<100?
     partner.kits?(partner.repair?'수리 중 '+Math.min(100,Math.floor(partner.repair/1.1*100))+'%':'E 길게 · '+(offline?'재가동':'파트너 수리')):'수리 키트 없음':'';
   const markers=$('markers');markers.replaceChildren();supportHud(markers);
+  $('reticle').classList.toggle('weak-hit',time<weakHitUntil);
+  if(!offline)for(const enemy of enemies){
+    const weak=visibleWeakPoint(enemy);
+    if(!weak)continue;
+    const p=render.project(weak.x,weak.y,weak.z);
+    if(!p||p.x<3||p.x>97||p.y<5||p.y>95)continue;
+    const marker=document.createElement('span');
+    marker.className='weak-marker';
+    marker.style.left=p.x+'%';marker.style.top=p.y+'%';
+    marker.textContent='측면 약점 '+Math.max(0,enemy.weakUntil-time).toFixed(1)+'초';
+    markers.append(marker);
+  }
   if(!healthWarn)for(const enemy of enemies){
     if(!enemy.hp||(taunted(enemy)&&enemy.target===partner)||(!enemy.aimAt&&enemy.marked<time&&memory?.kind!=='엄호 우선')||occluded(player,enemy))continue;
     const point=render.project(enemy.x,1.82,enemy.z);

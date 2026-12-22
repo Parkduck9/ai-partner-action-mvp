@@ -89,11 +89,95 @@ async function main(){
       return {first,secondRoom,baitPreview,taunted,targeted,defense,shieldPreview,shieldActive,blocked,offline,restored};
     })()`);
     assert.deepEqual(transitions,{first:'교란 우선',secondRoom:2,baitPreview:true,taunted:true,targeted:true,defense:'방패 우선',shieldPreview:true,shieldActive:true,blocked:true,offline:true,restored:true});
+    const navigation=await evaluate(`(()=>{
+      reset();
+      partner.next=Infinity;partner.fireAt=Infinity;
+      const origin={x:partner.x,z:partner.z};
+      for(let i=0;i<45;i++){time+=.025;updatePartner(.025,enemies);}
+      const independentlyFlanked=partner.positionPlan.kind==='flank'&&distance(origin,partner)>1.2&&distance(player,partner)>3;
+      const goal=partner.positionPlan.goal;
+      player.yaw=Math.PI;time+=.01;updatePartner(.01,enemies);
+      const heldAngle=distance(goal,partner.positionPlan.goal)<.01;
+
+      reset();partner.x=-4;partner.z=6.8;
+      const behind={x:-4,z:11.5};
+      const firstStep=partnerRoute(behind);
+      const routesAround=occluded(partner,behind,.4)&&firstStep&&Math.abs(firstStep.x+4)>1.7;
+      for(let i=0;i<110;i++){time+=.025;steerPartner(behind,4.9,.025);}
+      const arrived=distance(partner,behind)<.45;
+
+      reset();partner.next=Infinity;partner.fireAt=Infinity;partner.hp=27;
+      const lowPlan=pickPosition(enemies[0]);
+      const looksForCover=lowPlan.kind==='cover'&&occluded(lowPlan.goal,enemies[0]);
+      partner.x=1;partner.z=player.z+1;keys.add('KeyE');
+      const repairAt={x:partner.x,z:partner.z};
+      updatePartner(.20,enemies);
+      const waitsForRepair=partner.behavior==='수리 대기'&&distance(repairAt,partner)===0;
+      keys.delete('KeyE');
+      phase='transit';enemies=[];player.z=24;partner.z=7;
+      const returns=pickPosition(null).kind==='regroup';
+      player.z=26;partner.z=25;partner.positionPlan=null;
+      const scoutsAhead=pickPosition(null).goal.z>player.z+3;
+      return {independentlyFlanked,heldAngle,routesAround:!!routesAround,arrived,looksForCover,waitsForRepair,returns,scoutsAhead};
+    })()`);
+    assert.deepEqual(navigation,{
+      independentlyFlanked:true,heldAngle:true,routesAround:true,arrived:true,
+      looksForCover:true,waitsForRepair:true,returns:true,scoutsAhead:true
+    });
+    const weakChecks=await evaluate(`(()=>{
+      const aim=point=>{
+        const dx=point.x-player.x,dz=point.z-player.z;
+        player.yaw=Math.atan2(dx,dz);
+        player.pitch=Math.atan2(point.y-player.y,Math.hypot(dx,dz));
+      };
+      const arrange=distanceToEnemy=>{
+        reset();time=1;
+        const enemy=enemies[2];
+        enemies[0].hp=0;enemies[1].hp=0;
+        enemy.x=0;enemy.z=10;enemy.fireAt=100;enemy.aimAt=2;enemy.target=player;
+        player.x=0;player.z=10-distanceToEnemy;
+        partner.x=4;partner.z=10;
+        partner.pending={kind:'taunt',start:.16,at:1,target:enemy};
+        const before=weakPoint(enemy)===null;
+        updateSupport(enemy,false);updateEnemy(enemy,0);
+        return {enemy,before};
+      };
+      let {enemy,before}=arrange(6);
+      const retargeted=before&&enemy.target===partner&&Math.abs(enemy.yaw-Math.PI/2)<.001&&enemy.weakUntil===3;
+      const weak=visibleWeakPoint(enemy);
+      aim(weak);draw();hud();
+      const shown=!!$('markers').querySelector('.weak-marker');
+      attack(false);
+      const rifleBonus=enemy.hp===24;
+      hud();
+      const feedback=$('reticle').classList.contains('weak-hit')&&$('notice').textContent.includes('약점 적중');
+      player.fireAt=0;aim({x:enemy.x,y:1.44,z:enemy.z});attack(false);
+      const bodyNormal=enemy.hp===9;
+      time=2.98;updateEnemy(enemy,0);
+      const notRenewed=enemy.weakUntil===3;
+      time=3;hud();
+      const closes=weakPoint(enemy)===null&&!$('markers').querySelector('.weak-marker');
+      enemy.hp=50;player.fireAt=0;aim(weak);attack(false);
+      const expiredNormal=enemy.hp===35;
+
+      ({enemy}=arrange(2));
+      aim(visibleWeakPoint(enemy));attack(true);
+      const meleeBonus=enemy.hp===0;
+
+      ({enemy}=arrange(6));
+      player.x=6;player.z=10;aim({x:enemy.x,y:1.08,z:enemy.z});attack(false);
+      const armorConceals=visibleWeakPoint(enemy)===null&&enemy.hp===35;
+      return {retargeted,shown,rifleBonus,feedback,bodyNormal,notRenewed,closes,expiredNormal,meleeBonus,armorConceals};
+    })()`);
+    assert.deepEqual(weakChecks,{
+      retargeted:true,shown:true,rifleBonus:true,feedback:true,bodyNormal:true,
+      notRenewed:true,closes:true,expiredNormal:true,meleeBonus:true,armorConceals:true
+    });
     if(process.env.MVP_PREVIEW){
       const shot=await send('Page.captureScreenshot',{format:'png'});await fs.writeFile(process.env.MVP_PREVIEW,Buffer.from(shot.data,'base64'));
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss and repair');
+    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss, repair, independent flanking, cover routing, regroup, scouting, weak-point opening, aimed hits and expiry');
   }finally{ws?.close();chrome.kill();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

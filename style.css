@@ -10,3 +10,6 @@
 .support-marker{position:absolute;transform:translate(-50%,-50%);font-size:11px;font-weight:700;white-space:nowrap;padding:2px 6px;background:#0a161adc;border:1px solid currentColor;color:#7effed}
 .support-marker.taunt{color:#ffb653}
 .support-marker.ready{border-style:dashed}
+
+.weak-marker{position:absolute;transform:translate(-50%,7px);padding:2px 5px;white-space:nowrap;font-size:11px;font-weight:700;color:#fff0a4;background:#19170cdd;border-bottom:1px solid #ffdf69}
+#reticle.weak-hit{color:#ffeb83;text-shadow:0 0 12px #efd155}
