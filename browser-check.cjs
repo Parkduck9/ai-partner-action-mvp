@@ -62,6 +62,7 @@ async function main(){
       const first=memory.kind;
       player.z=30;update(.01);
       const secondRoom=room;
+      Object.assign(enemies[0],{x:0,z:35});
       partner.next=0;updatePartner(.02,enemies);
       draw();hud();
       const baitPreview=partner.pending?.kind==='taunt'&&partner.bait<=time&&$('support').dataset.stage==='ready'&&$('supportTitle').textContent.includes('교란 준비');
@@ -75,6 +76,7 @@ async function main(){
         [...$('markers').children].some(marker=>marker.textContent==='교란됨');
       reset();stats.hits=8;adapt();const defense=memory.kind;
       partner.x=0;partner.z=player.z+1;enemies[0].x=0;enemies[0].z=player.z+4;
+      enemies[0].target=player;enemies[0].aimAt=time+.57;
       partner.next=0;updatePartner(.02,enemies);
       draw();hud();
       const shieldPreview=partner.pending?.kind==='shield'&&partner.shield<=time&&$('support').dataset.stage==='ready'&&$('supportTitle').textContent.includes('방패 준비');
@@ -91,6 +93,7 @@ async function main(){
     assert.deepEqual(transitions,{first:'교란 우선',secondRoom:2,baitPreview:true,taunted:true,targeted:true,defense:'방패 우선',shieldPreview:true,shieldActive:true,blocked:true,offline:true,restored:true});
     const navigation=await evaluate(`(()=>{
       reset();
+      partner.scout=null;
       partner.next=Infinity;partner.fireAt=Infinity;
       const origin={x:partner.x,z:partner.z};
       for(let i=0;i<45;i++){time+=.025;updatePartner(.025,enemies);}
@@ -176,10 +179,10 @@ async function main(){
     const marchChecks=await evaluate(`(()=>{
       reset();time=1;partner.next=0;partner.fireAt=Infinity;
       const threat=enemies[2];
-      threat.x=0;threat.z=19;
+      Object.assign(threat,{x:0,z:18.5,target:player,aimAt:time+1});
       player.x=0;player.z=3;player.yaw=0;
       partner.x=.7;partner.z=4.4;
-      updateSupport(threat,false);
+      updatePartner(0,[threat]);
       const goal=partner.shieldMarch.goal;
       const selectedCover=!!goal&&goal.z>player.z&&occluded(goal,threat);
       time=partner.pending.at;
@@ -272,6 +275,7 @@ async function main(){
     });
     const crossChecks=await evaluate(`(()=>{
       reset();
+      for(const enemy of enemies)enemy.fireAt=Infinity;
       const from={x:partner.x,z:partner.z};
       keys.add('KeyW');keys.add('KeyA');
       update(.025);draw();hud();
@@ -330,11 +334,55 @@ async function main(){
       telegraphed:true,committed:true,sidestepWorked:true,contactDamagesOnce:true,
       coverStopsCharge:true,meleeInterrupts:true
     });
+    const openingChecks=await evaluate(`(()=>{
+      reset();
+      const origin={x:player.x,z:player.z};
+      const stages=new Set();
+      let usedShield=false;
+      for(let i=0;i<170;i++){
+        update(.025);stages.add(partner.scout.stage);
+        usedShield||=partner.pending?.kind==='shield'||partner.shield>time;
+      }
+      draw();hud();
+      const scoutedUnaided=distance(player,origin)===0&&stages.has('check')&&partner.scout.stage==='watch'&&
+        distance(partner,SIDE_POST)<.46&&!usedShield&&$('support').dataset.stage==='watch';
+      const guardPost={x:partner.x,z:partner.z};
+      for(let i=0;i<60;i++)update(.025);
+      const holdsPosition=distance(guardPost,partner)<.01;
+      reset();time=2;partner.x=0;partner.z=4;
+      const enemy=enemies[0];
+      player.hp=20;
+      updatePartner(0,[enemy]);
+      const lowHealthAloneDoesNotTrigger=partner.pending===null&&partner.shield===0;
+      Object.assign(enemy,{x:0,z:9,target:partner,aimAt:time+.57});
+      updatePartner(0,[enemy]);
+      const onlyProtectsPlayer=partner.pending===null&&partner.shield===0;
+      enemy.target=player;
+      partner.cross={stage:'move',goal:{x:5,z:7},until:time+2};
+      updatePartner(0,[enemy]);
+      const actualThreatTriggers=partner.pending?.kind==='shield'&&partner.cross===null;
+      player.x=-4;player.z=7;enemy.x=-4;enemy.z=11;
+      time+=.19;updatePartner(0,[enemy]);
+      const cancelsWhenSafe=partner.pending===null&&partner.shield===0&&partner.energy===100;
+      player.x=0;player.z=3;partner.x=0;partner.z=4;
+      const charger=enemies[1];
+      Object.assign(charger,{x:0,z:6,yaw:Math.PI,target:player,aimAt:time+.7});
+      updatePartner(0,[charger]);
+      const coversIncomingCharge=partner.pending?.kind==='shield';
+      player.x=1.5;time+=.19;updatePartner(0,[charger]);
+      const cancelsOnSidestep=partner.pending===null&&partner.shield===0;
+      return {scoutedUnaided,holdsPosition,lowHealthAloneDoesNotTrigger,onlyProtectsPlayer,actualThreatTriggers,
+        cancelsWhenSafe,coversIncomingCharge,cancelsOnSidestep};
+    })()`);
+    assert.deepEqual(openingChecks,{
+      scoutedUnaided:true,holdsPosition:true,lowHealthAloneDoesNotTrigger:true,onlyProtectsPlayer:true,
+      actualThreatTriggers:true,cancelsWhenSafe:true,coversIncomingCharge:true,cancelsOnSidestep:true
+    });
     if(process.env.MVP_PREVIEW){
       const shot=await send('Page.captureScreenshot',{format:'png'});await fs.writeFile(process.env.MVP_PREVIEW,Buffer.from(shot.data,'base64'));
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss, repair, independent flanking, cover routing, regroup, scouting, weak-point opening, aimed hits and expiry, moving shield, route guidance, regroup wait, partner rescue request, aggro transfer, retreat and repair, cross-cover suppression and repositioning, melee charge telegraph, dodge, collision and interruption');
+    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, threat-gated shield and cancellation, HUD loss, repair, side passage scouting and watch post, independent flanking, cover routing, regroup, weak-point opening, aimed hits and expiry, moving shield, route guidance, regroup wait, partner rescue request, aggro transfer, retreat and repair, cross-cover suppression and repositioning, melee charge telegraph, dodge, collision and interruption');
   }finally{ws?.close();chrome.kill();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

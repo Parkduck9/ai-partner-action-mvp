@@ -24,3 +24,5 @@
 #support[data-kind=cross] #supportDirection{color:#b0d8ff}
 #danger{position:absolute;top:58%;left:50%;transform:translateX(-50%);padding:6px 10px;white-space:nowrap;border:1px solid #ff93cd;background:#2b1326eb;color:#ffd6ee;font-weight:700;font-size:13px}
 .support-marker.melee-danger{color:#ff9bd3;background:#2b1326eb}
+#support[data-kind=scout],.support-marker.scout{color:#b6ecca;background:#14291ff2}
+#support[data-kind=scout] #supportDirection{color:#b6ecca}
