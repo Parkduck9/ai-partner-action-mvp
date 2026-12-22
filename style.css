@@ -16,3 +16,7 @@
 
 #supportDirection{display:block;margin:4px 0 1px;color:#8ff3ff;font-size:13px;font-weight:700}
 .support-marker.shield-route{color:#a6eeff;border-color:#43babe;background:#13292ee6}
+#support[data-kind=rescue],.support-marker.rescue{color:#ffa69a;background:#29191bf2}
+#support[data-kind=rescue] #supportDirection,.support-marker.rescue-route{color:#ffd0b9}
+#support[data-kind=rescue][data-stage=ready],.support-marker.rescue-safe{color:#bcffc4;background:#14251ef2}
+#support[data-kind=rescue][data-stage=ready] #supportDirection{color:#bcffc4}

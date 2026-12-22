@@ -219,11 +219,62 @@ async function main(){
       selectedCover:true,indicated:true,movingProtected:true,waited:true,stayed:true,
       waitingHint:true,arrived:true,arrivalHint:true,expired:true
     });
+    const rescueChecks=await evaluate(`(()=>{
+      reset();time=2;partner.hp=60;partner.next=Infinity;partner.fireAt=Infinity;
+      player.x=0;player.z=3;partner.x=0;partner.z=6;
+      const [first,second,other]=enemies;
+      Object.assign(first,{x:0,z:10,target:partner,aimAt:time+.45,fireAt:999});
+      Object.assign(second,{x:2,z:10,target:player,aimAt:time+.45,fireAt:999});
+      other.hp=0;
+      updatePartner(0,enemies);
+      const oneThreatIsFine=partner.rescue===null;
+      second.target=partner;
+      updatePartner(0,enemies);draw();hud();
+      const goal=partner.rescue.goal;
+      const requested=$('support').dataset.kind==='rescue'&&$('supportTitle').textContent.includes('엄호 요청')&&
+        $('supportDirection').textContent.includes('이탈 경로')&&$('markers').textContent.includes('엄호 대상');
+      const usesCover=[first,second].some(enemy=>occluded(goal,enemy));
+      player.z=4;
+      keys.add('KeyE');service(1.11);keys.delete('KeyE');
+      const noRepairWhileRunning=partner.hp===60&&partner.kits===3;
+      const moveFrom={x:partner.x,z:partner.z};
+      time+=.15;updatePartner(.15,enemies);
+      const movesWithoutHelp=distance(moveFrom,partner)>.35;
+      const aim=enemy=>{
+        player.yaw=Math.atan2(enemy.x-player.x,enemy.z-player.z);
+        player.pitch=Math.atan2(1.08-player.y,distance(player,enemy));
+      };
+      aim(first);attack(false);
+      const rangedPeel=first.target===player&&first.aimAt===0&&first.staggerUntil>time&&first.hp===35;
+      player.x=2;player.z=8;
+      aim(second);attack(true);
+      const meleePeel=second.target===player&&second.aimAt===0&&second.hp===12;
+      time+=.26;updateEnemy(second,0);
+      const stickyTarget=second.target===player&&second.redirectUntil>time;
+      for(let i=0;i<112&&partner.rescue?.stage!=='ready';i++){
+        time+=.025;updatePartner(.025,enemies);
+      }
+      player.x=partner.x;player.z=partner.z+.5;
+      draw();hud();
+      const repairPrompt=partner.rescue?.stage==='ready'&&distance(partner,goal)<.46&&
+        $('supportTitle').textContent.includes('수리 대기')&&$('interaction').textContent.includes('E 길게');
+      keys.add('KeyE');service(1.11);keys.delete('KeyE');
+      const repaired=partner.hp===100&&partner.kits===2&&partner.rescue===null;
+      reset();time=2;partner.hp=40;partner.next=Infinity;
+      Object.assign(enemies[0],{x:2,z:10,target:partner});
+      updatePartner(0,enemies);
+      const criticalTrigger=partner.rescue?.stage==='retreat';
+      return {oneThreatIsFine,requested,usesCover,noRepairWhileRunning,movesWithoutHelp,rangedPeel,meleePeel,stickyTarget,repairPrompt,repaired,criticalTrigger};
+    })()`);
+    assert.deepEqual(rescueChecks,{
+      oneThreatIsFine:true,requested:true,usesCover:true,noRepairWhileRunning:true,movesWithoutHelp:true,
+      rangedPeel:true,meleePeel:true,stickyTarget:true,repairPrompt:true,repaired:true,criticalTrigger:true
+    });
     if(process.env.MVP_PREVIEW){
       const shot=await send('Page.captureScreenshot',{format:'png'});await fs.writeFile(process.env.MVP_PREVIEW,Buffer.from(shot.data,'base64'));
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss, repair, independent flanking, cover routing, regroup, scouting, weak-point opening, aimed hits and expiry, moving shield, route guidance and regroup wait');
+    console.log('PASS file:// WebGL, browser input, rifle, melee, both adaptions, second arena, aggro, shield, HUD loss, repair, independent flanking, cover routing, regroup, scouting, weak-point opening, aimed hits and expiry, moving shield, route guidance, regroup wait, partner rescue request, aggro transfer, retreat and repair');
   }finally{ws?.close();chrome.kill();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
