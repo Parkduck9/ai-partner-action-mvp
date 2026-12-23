@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>낙서 바이저 v2 - 3인칭 동행 프로토타입</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background: #080a0e;
+      color: #e6edf3;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    .hud-top {
+      width: min(980px, 96vw);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 10px;
+      font-size: 12px;
+    }
+    .stat {
+      background: #121720;
+      border: 1px solid #263040;
+      border-radius: 5px;
+      padding: 6px 8px;
+    }
+    .bar {
+      width: 100%;
+      height: 8px;
+      background: #1c2430;
+      border-radius: 3px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .bar > div { height: 100%; transition: width 0.1s linear; }
+    #pHpFill { background: #39d353; }
+    #aiHpFill { background: #58a6ff; }
+    #fearFill { background: #ff4d6d; }
+    #bossFill { background: #f2a900; }
+    canvas {
+      width: min(980px, 96vw);
+      height: min(580px, 74vh);
+      border: 1px solid #2b3442;
+      border-radius: 8px;
+      background: #0c0f14;
+      cursor: crosshair;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
+    }
+    .controls {
+      width: min(980px, 96vw);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 10px;
+      font-size: 12px;
+      color: #9aa7b6;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: #18202c;
+      color: #e6edf3;
+      border: 1px solid #3a475a;
+      padding: 5px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    button:hover { background: #243144; }
+  </style>
+</head>
+<body>
+  <div class="hud-top">
+    <div class="stat">
+      <div>플레이어 HP <span id="pHpTxt">100</span></div>
+      <div class="bar"><div id="pHpFill" style="width:100%"></div></div>
+    </div>
+    <div class="stat">
+      <div>AI 봇 HP <span id="aiHpTxt">100</span> · <span id="botModeTxt">동행</span></div>
+      <div class="bar"><div id="aiHpFill" style="width:100%"></div></div>
+    </div>
+    <div class="stat">
+      <div>공포 노이즈 <span id="fearTxt">85</span>% · 낙서 <span id="stageTxt">0/3</span></div>
+      <div class="bar"><div id="fearFill" style="width:85%"></div></div>
+    </div>
+    <div class="stat">
+      <div>녹슨 기계 거미 <span id="bossTxt">100</span>%</div>
+      <div class="bar"><div id="bossFill" style="width:100%"></div></div>
+    </div>
+  </div>
+
+  <canvas id="game" width="980" height="580"></canvas>
+
+  <div class="controls">
+    <div>WASD: 이동 · Space: 회피 대시 · 좌클릭: 공격 (안고 있을 땐 불가) · Q: 봇 은신/동행 · F: 봇 들기/내려놓기 · E(홀드): 수리 · R: 재시작</div>
+    <div style="display:flex; gap:6px;">
+      <button id="hitAiBtn">테스트: 봇 피격(-35)</button>
+      <button id="resetBtn">리셋</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const ui = {
+      pHpFill: document.getElementById("pHpFill"),
+      aiHpFill: document.getElementById("aiHpFill"),
+      fearFill: document.getElementById("fearFill"),
+      bossFill: document.getElementById("bossFill"),
+      pHpTxt: document.getElementById("pHpTxt"),
+      aiHpTxt: document.getElementById("aiHpTxt"),
+      fearTxt: document.getElementById("fearTxt"),
+      bossTxt: document.getElementById("bossTxt"),
+      botModeTxt: document.getElementById("botModeTxt"),
+      stageTxt: document.getElementById("stageTxt")
+    };
+
+    const keys = new Set();
+    let state;
+
+    function resetGame() {
+      state = {
+        time: 0,
+        player: { x: 490, y: 455, hp: 100, dashTimer: 0, dashCd: 0, carrying: false, dirX: 0, dirY: -1 },
+        bot: { x: 425, y: 465, hp: 100, mode: "follow", repairProgress: 0, disabled: false, mood: "패닉" },
+        boss: { x: 490, y: 180, hp: 100, vx: 78, vy: 28, telegraph: 0, attackCd: 2.3 },
+        doodleStage: 0,     // 0~3
+        doodleProgress: 0,  // 0~100
+        fear: 85,           // 0~100
+        uiGlitch: 0,        // 0~1
+        shake: 0,
+        popups: [],
+        gameOver: null
+      };
+    }
+    resetGame();
+
+    function addPopup(x, y, text, color) {
+      state.popups.push({ x, y, text, color, life: 1.0 });
+    }
+
+    function applyBotDamage(amount) {
+      if (state.bot.disabled) return;
+      state.bot.hp = Math.max(0, state.bot.hp - amount);
+      state.shake = 10;
+      addPopup(state.bot.x, state.bot.y - 24, `봇 -${amount}`, "#ff7b72");
+
+      // 수리 중 피격 시 일부 손실 후 유지
+      if (state.bot.repairProgress > 0) {
+        state.bot.repairProgress = Math.max(0, state.bot.repairProgress - 18);
+        addPopup(state.player.x, state.player.y - 40, "수리 일부 손실!", "#f2cc60");
+      }
+
+      // AI HP에 따른 낙서 박리 규칙
+      if (state.bot.hp <= 0) {
+        state.bot.disabled = true;
+        state.bot.mode = "disabled";
+        state.player.carrying = false;
+        state.doodleStage = 0;
+        state.doodleProgress = 0;
+        state.fear = 100;
+        state.uiGlitch = 1.0;
+        state.bot.mood = "불능";
+        addPopup(state.boss.x, state.boss.y - 50, "낙서 전부 소실! 부품 복귀!", "#ff4d6d");
+      } else {
+        const cap = getStageCapByAiHp(state.bot.hp);
+        if (state.doodleStage > cap) {
+          state.doodleStage = cap;
+          state.fear = Math.min(100, state.fear + 22);
+          state.uiGlitch = Math.min(1, state.uiGlitch + 0.45);
+          state.bot.mood = "머쓱";
+          addPopup(state.boss.x, state.boss.y - 40, `낙서 박리 → ${cap}단계`, "#ffa657");
+        }
+      }
+    }
+
+    function getStageCapByAiHp(hp) {
+      if (hp <= 0) return 0;
+      if (hp < 35) return 1;
+      if (hp < 70) return 2;
+      return 3;
+    }
+
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      keys.add(k);
+      if (k === "r") resetGame();
+      if (state.gameOver) return;
+
+      // 회피 대시 (봇을 안고 있어도 가능)
+      if (e.code === "Space" && state.player.dashCd <= 0) {
+        state.player.dashTimer = 0.28;
+        state.player.dashCd = 0.85;
+        addPopup(state.player.x, state.player.y - 26, state.player.carrying ? "안고 대시!" : "회피!", "#7ee787");
+      }
+
+      // Q: 봇 은신 / 동행 토글 (안고 있지 않을 때)
+      if (k === "q" && !state.player.carrying && !state.bot.disabled) {
+        state.bot.mode = state.bot.mode === "hide" ? "follow" : "hide";
+        addPopup(state.bot.x, state.bot.y - 20, state.bot.mode === "hide" ? "은신(그리기 가속)" : "동행 복귀", "#79c0ff");
+      }
+
+      // F: 봇 들기 / 내려놓기
+      if (k === "f") {
+        if (state.player.carrying) {
+          state.player.carrying = false;
+          state.bot.mode = state.bot.disabled ? "disabled" : "follow";
+          state.bot.x = state.player.x - 28;
+          state.bot.y = state.player.y + 8;
+        } else {
+          const dist = Math.hypot(state.player.x - state.bot.x, state.player.y - state.bot.y);
+          if (dist < 75) {
+            state.player.carrying = true;
+            state.bot.mode = "carry";
+            addPopup(state.player.x, state.player.y - 34, "봇 들고 도주 (공격 불가)", "#d2a8ff");
+          } else {
+            addPopup(state.player.x, state.player.y - 34, "봇 근처에서 F", "#9aa7b6");
+          }
+        }
+      }
+    });
+    window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+
+    document.getElementById("resetBtn").onclick = resetGame;
+    document.getElementById("hitAiBtn").onclick = () => {
+      if (!state.gameOver) applyBotDamage(35);
+    };
+
+    canvas.addEventListener("mousedown", (e) => {
+      if (state.gameOver) return;
+      // 봇을 안고 달릴 때는 공격 불가능
+      if (state.player.carrying) {
+        addPopup(state.player.x, state.player.y - 30, "안고 있을 땐 공격 불가!", "#ffa657");
+        return;
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+      const dist = Math.hypot(mx - state.boss.x, my - (state.boss.y + 10));
+
+      if (dist < 62) {
+        const mult = state.doodleStage === 3 ? 2.4 : (state.doodleStage === 2 ? 1.5 : (state.doodleStage === 1 ? 1.0 : 0.45));
+        const dmg = Math.round(7 * mult);
+        state.boss.hp = Math.max(0, state.boss.hp - dmg);
+        state.shake = 5;
+        addPopup(mx, my, `-${dmg}`, state.doodleStage >= 3 ? "#ff5c77" : "#ffd166");
+      }
+    });
+
+    function drawWobblyLine(x1, y1, x2, y2, color, width = 3, seed = 1) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      const steps = 8;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const jitter = (i === 0 || i === steps) ? 0 : Math.sin(i * 11.3 + seed * 4.7 + state.time * 10) * 3.0;
+        const px = x1 + (x2 - x1) * t + jitter;
+        const py = y1 + (y2 - y1) * t - jitter * 0.6;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawSpider(x, y) {
+      // 원래 기괴한 녹슨 기계 거미
+      ctx.strokeStyle = state.doodleStage === 0 ? "#5a3d31" : "#443a34";
+      ctx.lineWidth = 7;
+      for (let side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const sway = Math.sin(state.time * 6 + i * 1.4 + side) * 12;
+          const kx = x + side * (72 + i * 12);
+          const ky = y - 12 + i * 20 + sway * 0.4;
+          const fx = x + side * (120 + i * 14) + sway;
+          const fy = y + 58 + i * 16;
+          ctx.beginPath();
+          ctx.moveTo(x + side * 30, y + (i - 1.5) * 14);
+          ctx.lineTo(kx, ky);
+          ctx.lineTo(fx, fy);
+          ctx.stroke();
+        }
+      }
+
+      const g = ctx.createRadialGradient(x - 8, y - 12, 8, x, y, 76);
+      g.addColorStop(0, "#754c38");
+      g.addColorStop(0.6, "#3a251c");
+      g.addColorStop(1, "#160f0d");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(x, y, 68, 52, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 위협적인 눈
+      ctx.fillStyle = state.boss.telegraph > 0 ? "#ff2e4c" : "#b8293d";
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.arc(x + i * 14, y - 20, i === 0 ? 6 : 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 코어
+      ctx.strokeStyle = state.doodleStage >= 3 ? "#ff5c77" : "#6c7a89";
+      ctx.lineWidth = state.doodleStage >= 3 ? 4 : 2;
+      ctx.beginPath();
+      ctx.arc(x, y + 12, 22, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    function drawDoodleTracking(x, y) {
+      if (state.doodleStage <= 0) return;
+
+      // 1단계: 엉성한 스케치
+      ctx.save();
+      ctx.strokeStyle = "#ffe66d";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(x, y - 20, 30, 0.2, Math.PI * 2 - 0.2);
+      ctx.stroke();
+
+      // 2단계: 귀여운 수염/스마일 덧그리기
+      if (state.doodleStage >= 2) {
+        drawWobblyLine(x - 42, y - 20, x - 20, y - 16, "#79c0ff", 3, 1);
+        drawWobblyLine(x + 42, y - 20, x + 20, y - 16, "#79c0ff", 3, 2);
+        ctx.beginPath();
+        ctx.arc(x, y - 14, 14, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+      }
+
+      // 3단계: 빨간 하트 코어 + 연결선
+      if (state.doodleStage >= 3) {
+        ctx.fillStyle = "rgba(255, 77, 109, 0.78)";
+        ctx.beginPath();
+        ctx.moveTo(x, y + 29);
+        ctx.bezierCurveTo(x - 32, y + 5, x - 18, y - 14, x, y + 4);
+        ctx.bezierCurveTo(x + 18, y - 14, x + 32, y + 5, x, y + 29);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // 봇 위치 -> 거미 코어 실시간 추적선
+      drawWobblyLine(state.bot.x, state.bot.y - 12, x, y + 12, state.doodleStage >= 3 ? "#ff6b8b" : "#ffe66d", 2.2, 5);
+    }
+
+    function update(dt) {
+      if (state.gameOver) return;
+      state.time += dt;
+
+      // 플레이어 3인칭 이동 (봇을 안고 있어도 이동속도/회피 대시 동일)
+      let mx = 0, my = 0;
+      if (keys.has("w") || keys.has("arrowup")) my -= 1;
+      if (keys.has("s") || keys.has("arrowdown")) my += 1;
+      if (keys.has("a") || keys.has("arrowleft")) mx -= 1;
+      if (keys.has("d") || keys.has("arrowright")) mx += 1;
+      if (mx !== 0 || my !== 0) {
+        const len = Math.hypot(mx, my);
+        state.player.dirX = mx / len;
+        state.player.dirY = my / len;
+      }
+
+      const speed = state.player.dashTimer > 0 ? 520 : 250;
+      state.player.x = Math.max(40, Math.min(940, state.player.x + state.player.dirX * speed * dt * (mx !== 0 || my !== 0 || state.player.dashTimer > 0 ? 1 : 0)));
+      state.player.y = Math.max(80, Math.min(540, state.player.y + state.player.dirY * speed * dt * (mx !== 0 || my !== 0 || state.player.dashTimer > 0 ? 1 : 0)));
+
+      if (state.player.dashTimer > 0) state.player.dashTimer -= dt;
+      if (state.player.dashCd > 0) state.player.dashCd -= dt;
+      if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 28);
+      if (state.uiGlitch > 0) state.uiGlitch = Math.max(0, state.uiGlitch - dt * 0.28);
+
+      // 봇 위치 및 수리
+      if (state.player.carrying) {
+        state.bot.x = state.player.x - 18;
+        state.bot.y = state.player.y - 6;
+
+        // E 홀드 수리 (일부 손실 후 유지되는 진행도)
+        if (keys.has("e") && (state.bot.hp < 100 || state.bot.disabled)) {
+          state.bot.repairProgress = Math.min(100, state.bot.repairProgress + 42 * dt);
+          if (state.bot.repairProgress >= 100) {
+            state.bot.repairProgress = 0;
+            state.bot.hp = 100;
+            state.bot.disabled = false;
+            state.bot.mood = "뿌듯";
+            state.uiGlitch = 0;
+            addPopup(state.player.x, state.player.y - 44, "수리 완료!", "#39d353");
+          }
+        }
+      } else if (state.bot.mode === "follow" && !state.bot.disabled) {
+        state.bot.x += (state.player.x - 42 - state.bot.x) * 4 * dt;
+        state.bot.y += (state.player.y + 12 - state.bot.y) * 4 * dt;
+      }
+
+      // 낙서 진행 (봇이 은신 상태면 그리기 속도 가속)
+      const cap = getStageCapByAiHp(state.bot.hp);
+      if (!state.bot.disabled && !state.player.carrying && state.doodleStage < cap) {
+        const drawSpeed = state.bot.mode === "hide" ? 36 : 20;
+        state.doodleProgress += drawSpeed * dt;
+        state.bot.mood = "고민";
+        if (state.doodleProgress >= 100) {
+          state.doodleProgress = 0;
+          state.doodleStage += 1;
+          state.fear = Math.max(10, state.fear - 22);
+          state.bot.mood = state.doodleStage === 3 ? "뿌듯" : "평온";
+          addPopup(state.boss.x, state.boss.y - 42, `낙서 ${state.doodleStage}단계 완성`, "#ffe66d");
+        }
+      }
+
+      // 거미 이동 (낙서가 실시간 좌표로 따라다님)
+      state.boss.x += state.boss.vx * dt;
+      state.boss.y += state.boss.vy * dt;
+      if (state.boss.x < 180 || state.boss.x > 800) state.boss.vx *= -1;
+      if (state.boss.y < 120 || state.boss.y > 260) state.boss.vy *= -1;
+
+      // 거미 공격 (낙서가 없을수록 더 강함)
+      const dangerMult = state.doodleStage === 0 ? 1.45 : (state.doodleStage === 1 ? 1.15 : 0.85);
+      if (state.boss.telegraph > 0) {
+        state.boss.telegraph -= dt;
+        if (state.boss.telegraph <= 0) {
+          if (state.player.dashTimer <= 0) {
+            const dmg = Math.round(14 * dangerMult);
+            state.player.hp = Math.max(0, state.player.hp - dmg);
+            state.fear = Math.min(100, state.fear + 10);
+            if (state.player.carrying) {
+              applyBotDamage(18);
+            } else if (state.bot.mode === "follow" && !state.bot.disabled) {
+              applyBotDamage(12);
+            }
+            addPopup(state.player.x, state.player.y - 26, `-${dmg}`, "#ff4d6d");
+          } else {
+            addPopup(state.player.x, state.player.y - 26, "회피 성공!", "#58a6ff");
+          }
+          state.boss.attackCd = state.doodleStage === 0 ? 1.6 : 2.5;
+        }
+      } else {
+        state.boss.attackCd -= dt;
+        if (state.boss.attackCd <= 0) state.boss.telegraph = 0.9;
+      }
+
+      for (const p of state.popups) { p.y -= 32 * dt; p.life -= dt * 1.4; }
+      state.popups = state.popups.filter(p => p.life > 0);
+
+      // UI 갱신
+      ui.pHpFill.style.width = `${state.player.hp}%`;
+      ui.aiHpFill.style.width = `${state.bot.hp}%`;
+      ui.fearFill.style.width = `${state.fear}%`;
+      ui.bossFill.style.width = `${state.boss.hp}%`;
+      ui.pHpTxt.textContent = state.player.hp;
+      ui.aiHpTxt.textContent = state.bot.hp;
+      ui.fearTxt.textContent = Math.round(state.fear);
+      ui.bossTxt.textContent = state.boss.hp;
+      ui.stageTxt.textContent = `${state.doodleStage}/3`;
+      ui.botModeTxt.textContent = state.bot.disabled ? "불능" : (state.player.carrying ? "안고 있음" : (state.bot.mode === "hide" ? "은신(가속)" : "동행"));
+
+      if (state.boss.hp <= 0) state.gameOver = "VICTORY! 녹슨 거미를 제압했어.";
+      if (state.player.hp <= 0) state.gameOver = "DEFEAT! (R로 재시작)";
+    }
+
+    function render() {
+      ctx.save();
+      if (state.shake > 0) ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // 바닥 그리드
+      ctx.strokeStyle = "#18202c";
+      ctx.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+      for (let y = 0; y < canvas.height; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+
+      // 보스 & 실시간 트래킹 낙서
+      drawSpider(state.boss.x, state.boss.y);
+      drawDoodleTracking(state.boss.x, state.boss.y);
+
+      // 공격 예고선
+      if (state.boss.telegraph > 0) {
+        ctx.strokeStyle = "rgba(255,77,109,0.85)";
+        ctx.setLineDash([8, 6]);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(state.boss.x, state.boss.y + 42);
+        ctx.lineTo(state.player.x, state.player.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // AI 봇
+      ctx.fillStyle = state.bot.disabled ? "#6e7681" : (state.bot.mode === "hide" ? "rgba(88,166,255,0.45)" : "#58a6ff");
+      ctx.beginPath();
+      ctx.arc(state.bot.x, state.bot.y, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#e6edf3";
+      ctx.font = "11px monospace";
+      ctx.fillText(state.bot.disabled ? "(X_X)" : (state.bot.mode === "hide" ? "은신" : "봇"), state.bot.x - 14, state.bot.y - 18);
+
+      // 플레이어
+      ctx.fillStyle = state.player.dashTimer > 0 ? "#7ee787" : "#39d353";
+      ctx.beginPath();
+      ctx.arc(state.player.x, state.player.y, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 수리 게이지
+      if (state.bot.repairProgress > 0) {
+        ctx.fillStyle = "#1c2430";
+        ctx.fillRect(state.player.x - 32, state.player.y + 24, 64, 7);
+        ctx.fillStyle = "#39d353";
+        ctx.fillRect(state.player.x - 32, state.player.y + 24, 64 * (state.bot.repairProgress / 100), 7);
+      }
+
+      // 공포 노이즈 & UI 붕괴 글리치
+      const noise = Math.max(state.fear / 100, state.uiGlitch);
+      if (noise > 0.08) {
+        const g = ctx.createRadialGradient(490, 290, 140, 490, 290, 560);
+        g.addColorStop(0, "rgba(0,0,0,0)");
+        g.addColorStop(1, `rgba(140,12,35,${noise * 0.55})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      // 팝업
+      for (const p of state.popups) {
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.font = "bold 14px monospace";
+        ctx.fillText(p.text, p.x - 24, p.y);
+      }
+      ctx.globalAlpha = 1;
+
+      if (state.gameOver) {
+        ctx.fillStyle = "rgba(0,0,0,0.72)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 28px monospace";
+        ctx.fillText(state.gameOver, 260, 290);
+      }
+      ctx.restore();
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      update(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
