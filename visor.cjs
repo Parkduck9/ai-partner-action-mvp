@@ -2,10 +2,12 @@
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const {spawn}=require('node:child_process'),key=require('node:crypto').randomUUID();
 const dir=path.join(__dirname,'.local-visor'),origin='http://127.0.0.1:18766';
-const engine=spawn(path.join(dir,'bin','llama-server.exe'),
+const portable=path.join(dir,'cpu-b13645','llama-server.exe');
+const engine=spawn(fs.existsSync(portable)?portable:path.join(dir,'bin','llama-server.exe'),
  ['-m','small.gguf','-c','512','-ngl','0','--device','none','-t','2','-tb','2','-np','1','--host','127.0.0.1','--port','18765','--no-webui'],
  {cwd:dir,windowsHide:true,stdio:['ignore','inherit','inherit'],env:{...process.env,LLAMA_API_KEY:key}});
-engine.on('exit',()=>process.exit(1));
+engine.on('exit',code=>process.exit(code??1));
+process.on('SIGINT',()=>process.exit(0));
 process.on('exit',()=>engine.kill());
 
 function describe(s){
@@ -60,6 +62,13 @@ async function draw(scene,last,done){
 const server=http.createServer(async(req,res)=>{
  const reply=(status,body)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body))};
  if(req.headers.host!=='127.0.0.1:18766'||(req.headers.origin&&req.headers.origin!==origin))return reply(403,{});
+ if(req.url==='/ready'&&req.method==='GET'){
+  try{
+   const health=await fetch('http://127.0.0.1:18765/health',{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(1200)});
+   if(health.ok&&(await health.json()).status==='ok')return reply(200,{doodleVisor:'ready'});
+  }catch{}
+  return reply(503,{doodleVisor:'loading'});
+ }
  if(req.url==='/'&&req.method==='GET'){
   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'});
   return fs.createReadStream(path.join(__dirname,'code.html')).pipe(res);

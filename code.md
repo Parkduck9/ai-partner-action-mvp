@@ -114,13 +114,13 @@ Esc로 멈추면 감도 0.20~3.00배, 봇 유인, 다리 예고, 상세 HUD 및 
 
 ### CPU 로컬 도안 테스트
 
-이 PC에서는 프로젝트 폴더에서 `node visor.cjs`로 시작하고 http://127.0.0.1:18766/ 을 연다. 이미 실행 중이면 브라우저만 연다. 종료할 때는 실행 콘솔에서 Ctrl+C를 누르거나 PowerShell에서 다음 명령을 실행한다.
+Windows x64에서는 [실행.bat](./실행.bat)을 더블클릭한다. [설치 안내](./README.md)에 따라 로컬 파일을 준비한 뒤 브라우저가 열린다. 이미 실행 중이면 브라우저만 연다. 종료할 때는 실행 콘솔에서 Ctrl+C를 누르거나 PowerShell에서 다음 명령을 실행한다.
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:18766/stop -Headers @{'X-Visor'='1'}
 ```
 
-단일 HTML을 파일로 열면 별도 서버 없이 기존 기본 도안을 사용한다. 로컬 서버 실행에는 Node.js와 버전 관리에서 제외한 .local-visor/bin/llama-server.exe 및 .local-visor/small.gguf가 필요하다. 테스트 환경은 llama.cpp b13645 Windows Vulkan 배포판에서 모델 GPU 오프로딩을 끄고 CPU 두 스레드, 문맥 512, Qwen2.5-0.5B-Instruct Q4_K_M을 사용했다. 모델 파일은 약 398 MB, 모델 및 Node 프로세스의 작업 집합 합계는 한 시점에 약 580 MiB였다. 렌더링과 브라우저 비용은 별도다.
+단일 HTML을 파일로 열면 별도 서버 없이 기존 기본 도안을 사용한다. 자동 설치는 .local-visor 안에 node.exe, cpu-b13645/llama-server.exe 및 small.gguf를 준비한다. 이 파일들은 버전 관리에서 제외된다. 테스트 환경은 llama.cpp b13645 Windows Vulkan 배포판에서 모델 GPU 오프로딩을 끄고 CPU 두 스레드, 문맥 512, Qwen2.5-0.5B-Instruct Q4_K_M을 사용했다. 모델 파일은 약 398 MB, 모델 및 Node 프로세스의 작업 집합 합계는 한 시점에 약 580 MiB였다. 렌더링과 브라우저 비용은 별도다.
 
 다른 엔진은 `POST /draw`에 `X-Visor: 1` 헤더와 다음과 같은 JSON 상태를 보낸다.
 
